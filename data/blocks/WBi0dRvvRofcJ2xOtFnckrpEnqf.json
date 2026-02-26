@@ -1,0 +1,78 @@
+[
+  {
+    "block_id": "WBi0dRvvRofcJ2xOtFnckrpEnqf",
+    "block_type": 1,
+    "children": [
+      "Vo4OdSYUQoKpqNxLS1kcNaZynTh",
+      "KSMtdy3hfo7mJcxGz1ycfxLwn7N",
+      "GC1MdvtfEoKt81xN1GLceZuonUh"
+    ],
+    "page": {
+      "elements": [
+        {
+          "text_run": {
+            "content": "供应商总览",
+            "text_element_style": {
+              "bold": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "block_id": "Vo4OdSYUQoKpqNxLS1kcNaZynTh",
+    "block_type": 15,
+    "quote": {
+      "elements": [
+        {
+          "text_run": {
+            "content": "治理视角：一表查清 ",
+            "text_element_style": {
+              "bold": false
+            }
+          }
+        },
+        {
+          "text_run": {
+            "content": "接入状态 × 各域能力",
+            "text_element_style": {
+              "bold": true
+            }
+          }
+        },
+        {
+          "text_run": {
+            "content": "，方便定位供应商全貌。",
+            "text_element_style": {
+              "bold": false
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "block_id": "KSMtdy3hfo7mJcxGz1ycfxLwn7N",
+    "block_type": 30,
+    "sheet": {
+      "token": "Hmees72hkh0HiQtr69Ucb5tjnhG_xPQFly"
+    }
+  },
+  {
+    "block_id": "GC1MdvtfEoKt81xN1GLceZuonUh",
+    "block_type": 2,
+    "text": {
+      "elements": [
+        {
+          "text_run": {
+            "content": "",
+            "text_element_style": {
+              "bold": false
+            }
+          }
+        }
+      ]
+    }
+  }
+]
