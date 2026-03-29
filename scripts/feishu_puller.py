@@ -6,17 +6,24 @@ Pulls documents from Feishu (single doc or full wiki space), caches
 the raw block JSON, converts to Markdown, and writes an inspection
 report.
 
+Supports two directory modes:
+
+1. **Space-based (recommended)** — pass ``space_name`` to organize
+   output under ``spaces/<name>/draft/`` with per-space cache.
+2. **Legacy flat** — omit ``space_name`` to use the old ``input/``
+   / ``data/`` layout.
+
 Designed to work **two ways**:
 
 1. **Imported by AI agent** — the agent calls helpers like
    ``pull_single_doc()`` / ``pull_wiki_space()`` after fetching
-   blocks via MCP tools and passing them in.
+   blocks via MCP tools or lark-cli and passing them in.
 
 2. **CLI with cached blocks** — re-convert previously cached JSON
    files without hitting the Feishu API::
 
-       python feishu_puller.py convert <blocks_json> <title> [--node-token T]
-       python feishu_puller.py convert-dir <json_dir> <manifest_json>
+       python feishu_puller.py convert <blocks_json> <title> [--space <name>]
+       python feishu_puller.py convert-dir <json_dir> <manifest_json> [--space <name>]
 """
 
 from __future__ import annotations
@@ -28,17 +35,43 @@ import sys
 from pathlib import Path
 
 from config import (
+    ATTACHMENTS_DIR,
     BLOCKS_CACHE_DIR,
     IMAGES_DIR,
     INPUT_DIR,
     WIKI_BASE_URL,
     ensure_dirs,
+    get_space_paths,
     setup_logging,
 )
 from feishu_converter import AttachmentRef, ConversionResult, FeishuConverter, ImageRef, safe_filename
 from inspection import save_report
 
 log = logging.getLogger(__name__)
+
+
+# ============================================================
+# Path resolution
+# ============================================================
+
+def _resolve_paths(
+    space_name: str | None,
+    output_dir: Path | str | None = None,
+) -> tuple[Path, Path, Path, Path]:
+    """Return (draft_dir, blocks_dir, images_dir, attachments_dir).
+
+    If *space_name* is given, uses per-space layout.
+    If *output_dir* is given, it overrides the draft directory.
+    """
+    if space_name:
+        sp = get_space_paths(space_name)
+        draft = Path(output_dir) if output_dir else sp.draft
+        return draft, sp.blocks, sp.images, sp.attachments
+
+    ensure_dirs()
+    draft = Path(output_dir) if output_dir else INPUT_DIR
+    return draft, BLOCKS_CACHE_DIR, IMAGES_DIR, ATTACHMENTS_DIR
+
 
 # ============================================================
 # Core helpers
@@ -48,14 +81,9 @@ def download_images(
     images: list[ImageRef],
     skip_existing: bool = True,
 ) -> list[Path]:
-    """Download images referenced by a conversion result.
-
-    Uses the Feishu API (requires a valid user token).
-    Returns the list of successfully downloaded paths.
-    """
+    """Download images referenced by a conversion result."""
     from feishu_api import download_image
 
-    ensure_dirs()
     downloaded: list[Path] = []
     for img in images:
         dest = Path(img.local_path)
@@ -77,9 +105,8 @@ def download_attachments(
     skip_existing: bool = True,
 ) -> list[Path]:
     """Download file attachments referenced by a conversion result."""
-    from feishu_api import download_image  # same API endpoint works for files
+    from feishu_api import download_image
 
-    ensure_dirs()
     downloaded: list[Path] = []
     for att in attachments:
         dest = Path(att.local_path)
@@ -97,18 +124,27 @@ def download_attachments(
     return downloaded
 
 
-def cache_blocks(obj_token: str, blocks_data: dict | list) -> Path:
+def cache_blocks(
+    obj_token: str,
+    blocks_data: dict | list,
+    blocks_dir: Path | None = None,
+) -> Path:
     """Write raw blocks JSON to the cache directory and return the path."""
-    ensure_dirs()
-    dest = BLOCKS_CACHE_DIR / f"{obj_token}.json"
+    d = blocks_dir or BLOCKS_CACHE_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    dest = d / f"{obj_token}.json"
     dest.write_text(json.dumps(blocks_data, ensure_ascii=False, indent=2), encoding="utf-8")
     log.info("Cached blocks for %s -> %s", obj_token, dest)
     return dest
 
 
-def load_cached_blocks(obj_token: str) -> dict | list | None:
+def load_cached_blocks(
+    obj_token: str,
+    blocks_dir: Path | None = None,
+) -> dict | list | None:
     """Load previously cached blocks, or *None* if not found."""
-    p = BLOCKS_CACHE_DIR / f"{obj_token}.json"
+    d = blocks_dir or BLOCKS_CACHE_DIR
+    p = d / f"{obj_token}.json"
     if not p.exists():
         return None
     return json.loads(p.read_text(encoding="utf-8"))
@@ -119,7 +155,9 @@ def pull_single_doc(
     doc_title: str,
     obj_token: str = "",
     node_token: str = "",
+    space_name: str | None = None,
     output_dir: Path | str | None = None,
+    rel_path: str = "",
     wiki_base_url: str | None = None,
     fetch_images: bool = False,
 ) -> ConversionResult:
@@ -127,31 +165,28 @@ def pull_single_doc(
 
     Parameters
     ----------
-    blocks_data
-        Raw block structure (from MCP ``get_feishu_document_blocks``).
-    doc_title
-        Human-readable document title.
-    obj_token
-        Used for caching; can be empty if caching not needed.
-    node_token
-        Used to build the ``wiki_url`` back-link.
-    output_dir
-        Directory for the ``.md`` file.  Defaults to ``INPUT_DIR``.
-    fetch_images
-        If True, download referenced images via the Feishu API.
+    space_name
+        Knowledge space name. If given, organizes output per-space.
+    rel_path
+        Sub-directory path within the output dir (mirrors wiki hierarchy).
     """
-    ensure_dirs()
-    out = Path(output_dir) if output_dir else INPUT_DIR
+    draft, blocks_dir, images_dir, attachments_dir = _resolve_paths(space_name, output_dir)
+
+    out = draft / rel_path if rel_path else draft
     out.mkdir(parents=True, exist_ok=True)
 
     if obj_token:
-        cache_blocks(obj_token, blocks_data)
+        cache_blocks(obj_token, blocks_data, blocks_dir)
 
     wiki_url = f"{wiki_base_url or WIKI_BASE_URL}/{node_token}" if node_token else ""
     fname = safe_filename(doc_title) + ".md"
     doc_path = str(out / fname)
 
-    converter = FeishuConverter(wiki_base_url=wiki_base_url)
+    converter = FeishuConverter(
+        wiki_base_url=wiki_base_url,
+        images_dir=str(images_dir),
+        attachments_dir=str(attachments_dir),
+    )
     result = converter.convert(blocks_data, doc_title, doc_path, wiki_url)
 
     dest = out / fname
@@ -176,6 +211,7 @@ def pull_single_doc(
 
 def pull_wiki_space(
     docs: list[dict],
+    space_name: str | None = None,
     output_dir: Path | str | None = None,
     wiki_base_url: str | None = None,
 ) -> list[ConversionResult]:
@@ -188,27 +224,23 @@ def pull_wiki_space(
             "title": "…",
             "obj_token": "…",
             "node_token": "…",
-            "rel_path": "optional/sub/dir",   # sub-dir inside output_dir
+            "rel_path": "optional/sub/dir",   # mirrors wiki hierarchy
         }
-
-    Returns a list of ``ConversionResult`` objects and writes the
-    inspection report to ``output_dir/inspection_report.md``.
     """
-    ensure_dirs()
-    out = Path(output_dir) if output_dir else INPUT_DIR
+    draft, _, _, _ = _resolve_paths(space_name, output_dir)
     results: list[ConversionResult] = []
     all_items = []
     merged_stats: dict[str, int] = {}
 
     for doc in docs:
-        rel = doc.get("rel_path", "")
-        dest = out / rel if rel else out
         r = pull_single_doc(
             blocks_data=doc["blocks_data"],
             doc_title=doc["title"],
             obj_token=doc.get("obj_token", ""),
             node_token=doc.get("node_token", ""),
-            output_dir=dest,
+            space_name=space_name,
+            rel_path=doc.get("rel_path", ""),
+            output_dir=output_dir,
             wiki_base_url=wiki_base_url,
         )
         results.append(r)
@@ -216,8 +248,8 @@ def pull_wiki_space(
         for k, v in r.stats.items():
             merged_stats[k] = merged_stats.get(k, 0) + v
 
-    save_report(all_items, out / "inspection_report.md", merged_stats, len(docs))
-    log.info("Inspection report saved to %s", out / "inspection_report.md")
+    save_report(all_items, draft / "inspection_report.md", merged_stats, len(docs))
+    log.info("Inspection report saved to %s", draft / "inspection_report.md")
     return results
 
 
@@ -236,24 +268,18 @@ def _cmd_convert(args: argparse.Namespace) -> None:
         blocks_data=blocks,
         doc_title=args.title,
         node_token=args.node_token or "",
-        output_dir=args.output or INPUT_DIR,
+        space_name=args.space or None,
+        output_dir=args.output or None,
         fetch_images=args.fetch_images,
     )
+    out_dir = args.output or (get_space_paths(args.space).draft if args.space else INPUT_DIR)
     print(f"OK  {args.title}  ({len(result.items)} inspection items, {len(result.images)} images)")
     if result.items:
-        save_report(result.items, Path(args.output or INPUT_DIR) / "inspection_report.md")
+        save_report(result.items, Path(out_dir) / "inspection_report.md")
 
 
 def _cmd_convert_dir(args: argparse.Namespace) -> None:
-    """Re-convert every JSON in a directory, guided by a manifest file.
-
-    Manifest format (JSON list)::
-
-        [
-            {"obj_token": "…", "title": "…", "node_token": "…", "rel_path": "…"},
-            …
-        ]
-    """
+    """Re-convert every JSON in a directory, guided by a manifest file."""
     manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
     json_dir = Path(args.json_dir)
     docs = []
@@ -266,7 +292,11 @@ def _cmd_convert_dir(args: argparse.Namespace) -> None:
         blocks = json.loads(jp.read_text(encoding="utf-8"))
         docs.append({**entry, "blocks_data": blocks})
 
-    results = pull_wiki_space(docs, output_dir=args.output or INPUT_DIR)
+    results = pull_wiki_space(
+        docs,
+        space_name=args.space or None,
+        output_dir=args.output or None,
+    )
     ok = sum(1 for r in results if not any(i.severity == "ERROR" for i in r.items))
     print(f"Done: {ok}/{len(results)} clean, {len(results) - ok} with errors")
 
@@ -274,6 +304,7 @@ def _cmd_convert_dir(args: argparse.Namespace) -> None:
 def main() -> None:
     setup_logging()
     parser = argparse.ArgumentParser(description="Feishu document puller")
+    parser.add_argument("--space", default="", help="Knowledge space name (enables per-space layout)")
     sub = parser.add_subparsers(dest="command")
 
     p_conv = sub.add_parser("convert", help="Convert a single cached blocks JSON")

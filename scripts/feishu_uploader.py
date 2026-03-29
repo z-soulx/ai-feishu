@@ -40,7 +40,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from feishu_api import (
+from feishu_blocks import (
     create_blocks,
     heading_block,
     text_run,

@@ -1,4 +1,4 @@
-# ai-feishu — Feishu Notes Tool Context
+# ai-feishu — 飞书笔记工具上下文
 
 > **本文件是项目的持久化上下文。每次规则变更后必须渐进式更新。**
 > AI 助手每次进入本项目时应加载此文件。
@@ -6,174 +6,232 @@
 
 ---
 
-## 1. Project Purpose
+## 1. 项目目的
 
-A **generic** toolkit for managing Feishu (飞书) notes:
+一个**通用**的飞书（Feishu）笔记管理工具包：
 
-1. **Pull** — download Feishu documents (wiki or standalone) as Markdown,
-   Word, or PDF with full data-fidelity checks.
-2. **Organize** — restructure and enrich notes with AI assistance.
-3. **Push** — upload organized notes back to Feishu as online documents
-   (not raw file uploads).
+1. **拉取 (Pull)** — 下载飞书文档（知识库或独立文档）为 Markdown、Word 或 PDF，并执行完整的数据保真度检查。
+2. **整理 (Organize)** — 在 AI 辅助下重组和充实笔记。
+3. **推送 (Push)** — 将整理后的笔记上传回飞书作为在线文档（非原始文件上传）。
 
 ---
 
-## 2. Core Principles
+## 2. 核心原则
 
-### 2.1 Record Fidelity
+### 2.1 记录保真
 
-- SQL, config items, enumerations, connection strings, cron schedules,
-  etc. are **records** — preserve them 1:1.
-- You **may**: add categories, table headers, formatting improvements.
-- You **must not**: rephrase original wording, drop parameters, or
-  simplify away details.
+- SQL、配置项、枚举值、连接字符串、cron 表达式等属于**记录**——必须 1:1 保留。
+- **可以**：添加分类、表头、格式改进。
+- **不可以**：改写原始措辞、删除参数、简化细节。
 
-### 2.2 Isolation
+### 2.2 隔离性
 
-- Logically independent items must stay separate.
-- Criterion: different data source, different responsibility, or
-  different maintainer → isolate.
+- 逻辑独立的条目必须保持分离。
+- 判断标准：不同数据源、不同职责、不同维护人 → 隔离。
 
-### 2.3 Table Governance
+### 2.3 表格治理
 
-When maintaining tables:
+维护表格时：
+- 每个治理表至少包含**状态列**和**分类列**以支持筛选。
+- 优先用**一张大表 + 列筛选**，而非按类型拆分多张小表。
+- 根据表格领域主动建议有用的表头列。
 
-- Every governance table should include at least a **status** column
-  and a **category** column for filtering.
-- Prefer **one big table + column-based filtering** over many small
-  tables split by type.
-- Actively suggest useful header columns based on the table's domain.
+### 2.4 渐进式规则更新
 
-### 2.4 Incremental Rule Updates
+用户同意的结构性或规则变更后，**更新本文件**以便后续会话继承该决策。
 
-After any structural or rule-level change the user agrees to,
-**update this file** so future sessions inherit the decision.
+### 2.5 质检驱动
 
-### 2.5 Inspection-Driven Quality
+每次拉取操作都会在转换文档旁生成质检报告，不会静默丢失任何内容：
+- **ERROR** — 数据丢失（未知 block 类型、转换失败）
+- **WARNING** — 部分转换（文件、画板、sheet 读取失败）
+- **INFO** — 占位符（带 media_id 的图片、已成功解析的 sheet）
 
-Every pull operation generates an inspection report alongside the
-converted document.  Nothing is silently lost:
-
-- **ERROR** — data loss (unknown block types, conversion failures)
-- **WARNING** — partial conversion (files, whiteboards, failed sheet reads)
-- **INFO** — placeholders (images with media_id, successfully resolved sheets)
-
-The user must review items with ERROR/WARNING severity.
+用户必须审查 ERROR / WARNING 级别的条目。
 
 ---
 
-## 3. Three-Phase Workflow
+## 3. 工具后端：MCP 与 CLI
 
-### Phase 1 — Pull
+项目支持两种 API 后端，脚本层自动选择。
 
-| Step | Tool / Script | Notes |
-|------|---------------|-------|
-| Resolve URL/token | MCP `get_feishu_document_info` | Convert wiki URL → `obj_token` + `node_token` |
-| Fetch blocks | MCP `get_feishu_document_blocks` | Returns full block tree |
-| Cache blocks | `feishu_puller.cache_blocks()` | Saves JSON to `data/blocks/` |
-| Convert to Markdown | `feishu_converter.FeishuConverter.convert()` | Class-based, no global state; resolves embedded sheets via Sheets API |
-| Generate report | `inspection.save_report()` | Per-document `*_inspection.md` + batch `inspection_report.md` |
-| Fallback download | `feishu_downloader.download_doc()` | Word/PDF via Feishu export API |
-| Browser fallback | Cursor browser MCP | Navigate → menu → "下载为" → Word/PDF |
+### 3.1 后端选择策略
 
-### Phase 2 — Organize
+| 场景 | 推荐后端 | 原因 |
+|------|----------|------|
+| 新项目首次搭建 | **lark-cli** | 覆盖广、安装简单、适配任意 AI 工具 |
+| Cursor 内交互式操作 | **Feishu MCP** | 原生 tool call 体验好 |
+| 知识库（Wiki）管理 | **lark-cli** | `lark-wiki` Skill 专门优化 |
+| 日历/邮件/任务等扩展操作 | **lark-cli** | MCP 不覆盖这些领域 |
+| 超链接创建 | **direct API**（`feishu_api.create_blocks()`） | MCP 会剥离 link 属性 |
 
-Done manually or with AI assistance.  The organized notes live in
-`output/`.
+### 3.2 lark-cli 参考
 
-### Phase 3 — Push
+[lark-cli](https://github.com/larksuite/cli)（MIT 协议）是飞书开放平台官方 CLI 工具，覆盖 11 个业务域、200+ 命令。
 
-| Step | Tool / Script | Notes |
-|------|---------------|-------|
-| Parse Markdown | `feishu_uploader.parse_markdown()` | Returns `UploadPlan` |
-| Create document | MCP `create_feishu_document` | In wiki space or Drive folder |
-| Create blocks | MCP `batch_create_feishu_blocks` | Text, headings, lists, code |
-| Create tables | MCP `create_feishu_table` | Prefer 电子表格 (spreadsheet) for tables |
-| Hyperlinks | `feishu_api.create_blocks()` | Direct API — MCP strips `link` from style |
-| Upload images | MCP `upload_and_bind_image_to_block` | After creating image block placeholders |
+**安装与认证：**
+
+```bash
+npm install -g @larksuite/cli
+npx skills add larksuite/cli -y -g
+lark-cli config init          # 配置应用凭证
+lark-cli auth login --recommend  # OAuth 登录
+```
+
+**三层命令体系：**
+
+| 层级 | 示例 | 说明 |
+|------|------|------|
+| Shortcuts (`+`) | `lark-cli docs +read --document-id xx` | 人类 & AI 友好，智能默认值 |
+| API Commands | `lark-cli calendar events instance_view --params '{...}'` | 1:1 映射平台端点 |
+| Raw API | `lark-cli api GET /open-apis/wiki/v2/spaces` | 覆盖 2500+ API |
+
+**本项目相关的 CLI 操作：**
+
+```bash
+# 知识库
+lark-cli wiki +list-spaces
+lark-cli wiki +list-nodes --space-id <id>
+
+# 文档
+lark-cli docs +read --document-id <id>
+lark-cli docs +create --title "标题" --markdown "# 内容"
+
+# 电子表格
+lark-cli sheets +read --spreadsheet-token <token>
+
+# 云空间
+lark-cli drive +upload --file ./report.pdf --folder-token <token>
+lark-cli drive +download --file-token <token> --output ./file.pdf
+```
+
+**Agent Skills（19 个）：**
+
+`lark-shared` / `lark-calendar` / `lark-im` / `lark-doc` / `lark-drive` / `lark-sheets` / `lark-base` / `lark-task` / `lark-mail` / `lark-contact` / `lark-wiki` / `lark-event` / `lark-vc` / `lark-whiteboard` / `lark-minutes` / `lark-openapi-explorer` / `lark-skill-maker` / `lark-workflow-meeting-summary` / `lark-workflow-standup-report`
+
+### 3.3 Feishu MCP 工具列表
+
+- `get_feishu_root_folder_info` — 根文件夹 + 知识空间
+- `get_feishu_folder_files` — 列出文件夹或知识库节点中的文件
+- `get_feishu_document_info` — 元数据，解析 wiki URL → tokens
+- `get_feishu_document_blocks` — 完整 block 结构
+- `search_feishu_documents` — 关键词搜索
+- `create_feishu_document` — 在知识库或云空间创建新文档
+- `batch_create_feishu_blocks` — 创建 text/heading/list/code/image blocks
+- `create_feishu_table` — 创建表格 block
+- `update_feishu_block_text` — 更新已有 block 文本
+- `delete_feishu_document_blocks` — 删除 blocks
+- `upload_and_bind_image_to_block` — 上传图片并绑定到 block
+- `get_feishu_image_resource` — 通过 media_id 下载图片
+- `fill_whiteboard_with_plantuml` — 填充画板
+
+### 3.4 已知限制
+
+- **MCP 超链接**：MCP 的 `text_element_style` schema 会**剥离 `link` 属性**。需要超链接的 block 必须通过 `feishu_api.create_blocks()`（direct API）创建。
+- **MCP 覆盖范围**：仅文档/知识库基础操作；日历、邮件、任务等不在 MCP 能力范围内。
+
+### 3.5 Token 说明
+
+- `node_token` — 用于 wiki URL：`https://my.feishu.cn/wiki/{node_token}`
+- `obj_token` — 用于获取 blocks：`get_feishu_document_blocks(documentId=obj_token)`
+- MCP 用户 token 缓存于 `~/user_token_cache.json`，2 小时有效，MCP 工具调用自动刷新
+- lark-cli token 存储在 OS 钥匙链，由 `lark-cli auth` 管理
 
 ---
 
-## 4. Scripts Reference
+## 4. 三阶段工作流
 
-| Script | Role |
-|--------|------|
-| `config.py` | Shared paths, URLs, logging setup |
-| `feishu_converter.py` | Block → Markdown (class `FeishuConverter`); resolves embedded sheets |
-| `feishu_api.py` | Direct Feishu Open API calls + block builders + spreadsheet reader |
-| `inspection.py` | Inspection report generator (ERROR / WARNING / INFO) |
-| `feishu_puller.py` | Pull orchestrator: fetch → cache → convert → per-doc report |
-| `feishu_downloader.py` | Word/PDF export via Feishu API |
-| `feishu_uploader.py` | Markdown → Feishu blocks + upload |
+### Phase 1 — 拉取
 
----
+| 步骤 | 工具 / 脚本 | 说明 |
+|------|-------------|------|
+| 解析 URL/token | MCP `get_feishu_document_info` 或 `lark-cli docs +read` | 解析 wiki URL → `obj_token` + `node_token` |
+| 获取 blocks | MCP `get_feishu_document_blocks` 或 `lark-cli api GET /open-apis/docx/v1/documents/{id}/blocks` | 返回完整 block 树 |
+| 缓存 blocks | `feishu_puller.cache_blocks()` | 保存 JSON 到 `spaces/<名>/_meta/cache/blocks/` |
+| 转换为 Markdown | `feishu_converter.FeishuConverter.convert()` | 类实现，无全局状态；通过 Sheets API 解析内嵌表格 |
+| 生成报告 | `inspection.save_report()` | 逐文档 `*_inspection.md` + 汇总 `inspection_report.md` |
+| 备选下载 | `feishu_downloader.download_doc()` | Word/PDF，通过飞书导出 API |
+| 浏览器备选 | Cursor browser MCP | 导航 → 菜单 → "下载为" → Word/PDF |
 
-## 5. MCP Tool Capabilities & Limitations
+### Phase 2 — 整理
 
-### Available Feishu MCP Tools
+人工或 AI 辅助完成。从 `spaces/<名>/_meta/draft/` 读取，整理后放入 `spaces/<名>/`（空间根目录，镜像飞书层级）。
 
-- `get_feishu_root_folder_info` — root folder + wiki spaces
-- `get_feishu_folder_files` — list files in folder or wiki node
-- `get_feishu_document_info` — metadata, resolve wiki URL → tokens
-- `get_feishu_document_blocks` — full block structure
-- `search_feishu_documents` — keyword search
-- `create_feishu_document` — new doc in wiki or Drive
-- `batch_create_feishu_blocks` — create text/heading/list/code/image blocks
-- `create_feishu_table` — create table block with cell content
-- `update_feishu_block_text` — update existing block text
-- `delete_feishu_document_blocks` — delete blocks
-- `upload_and_bind_image_to_block` — upload image + bind to block
-- `get_feishu_image_resource` — download image by media_id
-- `fill_whiteboard_with_plantuml` — fill whiteboard with diagrams
+### Phase 3 — 推送
 
-### Known MCP Limitation
-
-The MCP `text_element_style` schema (zod) **strips the `link`
-property**.  Any block needing clickable hyperlinks must be created
-via `feishu_api.create_blocks()` (direct API) instead of the MCP
-`batch_create_feishu_blocks` tool.
-
-### Token Notes
-
-- `node_token` — used in wiki URLs: `https://my.feishu.cn/wiki/{node_token}`
-- `obj_token` — used to fetch blocks: `get_feishu_document_blocks(documentId=obj_token)`
-- User access token cached at `~/user_token_cache.json`, valid 2 hours,
-  auto-refreshed by any MCP Feishu tool call.
+| 步骤 | 工具 / 脚本 | 说明 |
+|------|-------------|------|
+| 解析 Markdown | `feishu_uploader.parse_markdown()` | 返回 `UploadPlan` |
+| 创建文档 | MCP `create_feishu_document` 或 `lark-cli docs +create` | 在知识库或云空间创建 |
+| 创建 blocks | MCP `batch_create_feishu_blocks` 或 `feishu_api.create_blocks()` | 文本、标题、列表、代码 |
+| 创建表格 | MCP `create_feishu_table` 或 `lark-cli sheets` | 优先电子表格以支持筛选 |
+| 超链接 | `feishu_api.create_blocks()` | direct API — MCP 会剥离 link |
+| 上传图片 | MCP `upload_and_bind_image_to_block` 或 `lark-cli drive +upload` | 先创建图片 block 占位符 |
 
 ---
 
-## 6. Directory Layout
+## 5. 脚本索引
+
+| 脚本 | 职责 |
+|------|------|
+| `config.py` | 共享路径、URL、后端选择（auto/cli/mcp）、日志配置 |
+| `feishu_api.py` | 飞书 Open API 调用（自动选择 CLI / curl 后端）+ 电子表格读取 + 导出 |
+| `feishu_blocks.py` | Block 数据构建器 + 批量 block CRUD 操作 |
+| `feishu_converter.py` | Block → Markdown（类 `FeishuConverter`）；解析内嵌电子表格 |
+| `inspection.py` | 质检报告生成器（ERROR / WARNING / INFO） |
+| `feishu_puller.py` | 拉取编排：获取 → 缓存 → 转换 → 逐文档报告 |
+| `feishu_downloader.py` | Word/PDF 导出 |
+| `feishu_uploader.py` | Markdown → 飞书 blocks + 上传 |
+
+---
+
+## 6. 目录结构
+
+按飞书知识库层级组织，最终笔记在空间根，工作区和资源分离：
 
 ```
 ai-feishu/
-├── .claude/CLAUDE.md                  ← 本文件 (primary)
-├── .cursor/rules/feishu-notes.md      ← symlink → ../../.claude/CLAUDE.md
+├── .claude/CLAUDE.md                  ← 本文件（主文件）
+├── .cursor/rules/feishu-notes.md      ← 指向 ../../.claude/CLAUDE.md
 ├── README.md
-├── scripts/                           ← all executable code
-│   ├── config.py
-│   ├── feishu_converter.py
-│   ├── feishu_api.py
-│   ├── inspection.py
-│   ├── feishu_puller.py
-│   ├── feishu_downloader.py
-│   └── feishu_uploader.py
-├── data/blocks/                       ← cached block JSON
-├── input/                             ← pulled documents (md/word/pdf)
-│   └── *_inspection.md                ← per-document inspection reports
-└── output/                            ← organized notes ready for push
+├── scripts/                           ← 所有脚本代码
+│   ├── config.py                      ← 路径、后端选择、SpacePaths
+│   ├── feishu_api.py                  ← API 调用（CLI/curl 双后端）
+│   ├── feishu_blocks.py               ← Block 构建器 + 批量 CRUD
+│   ├── feishu_converter.py            ← Block → Markdown
+│   ├── inspection.py                  ← 质检报告
+│   ├── feishu_puller.py               ← 拉取编排
+│   ├── feishu_downloader.py           ← Word/PDF 导出
+│   └── feishu_uploader.py             ← Markdown → 飞书上传
+└── spaces/                            ← 按知识库空间组织
+    └── <知识库名>/
+        ├── (笔记 & 子目录)            ← 最终结果，直接镜像飞书层级
+        ├── _assets/                   ← 图片、附件等资源
+        │   ├── images/
+        │   └── attachments/
+        └── _meta/                     ← 工作区（gitignored）
+            ├── draft/                 ← 拉取的中间产物 + 质检报告
+            └── cache/blocks/          ← blocks JSON 缓存
 ```
+
+> 旧版 `input/` / `output/` / `data/` 仍然支持。不传 `space_name` 时使用旧布局。
 
 ---
 
-## 7. Decision Log
+## 7. 决策日志
 
-| Date | Decision | Reason |
-|------|----------|--------|
-| 2026-02-26 | Refactored from single-space exporter to generic tool | Support any Feishu wiki space / document |
-| 2026-02-26 | Class-based converter (no global state) | Allow concurrent / repeated conversions |
-| 2026-02-26 | MCP-first, direct-API-fallback | MCP handles auth; API only for unsupported features |
-| 2026-02-26 | Tables → 电子表格 (spreadsheet) on upload | User preference for filterable spreadsheets |
-| 2026-02-26 | Inspection report with severity levels | Nothing silently lost; user reviews ERROR/WARNING items |
-| 2026-02-26 | Embedded sheets resolved via Sheets API | Spreadsheet content now included inline as Markdown tables |
-| 2026-02-26 | Per-document inspection reports | Each pull generates `*_inspection.md` alongside the .md file |
-| 2026-02-26 | `.claude/CLAUDE.md` as primary, `.cursor/rules/` as symlink | Compatible with both Claude and Cursor |
+| 日期 | 决策 | 原因 |
+|------|------|------|
+| 2026-02-26 | 从单空间导出重构为通用工具 | 支持任意飞书知识库/文档 |
+| 2026-02-26 | 类实现的转换器（无全局状态） | 支持并发/重复转换 |
+| 2026-02-26 | MCP 优先，direct API 兜底 | MCP 处理认证；API 仅用于 MCP 不支持的功能 |
+| 2026-02-26 | 表格 → 电子表格（spreadsheet）上传 | 用户偏好可筛选的电子表格 |
+| 2026-02-26 | 带严重级别的质检报告 | 不静默丢失任何内容；用户审查 ERROR/WARNING 条目 |
+| 2026-02-26 | 内嵌电子表格通过 Sheets API 解析 | 表格内容现在以 Markdown 表格形式内联 |
+| 2026-02-26 | 逐文档质检报告 | 每次拉取在 .md 文件旁生成 `*_inspection.md` |
+| 2026-02-26 | `.claude/CLAUDE.md` 为主，`.cursor/rules/` 为链接 | 兼容 Claude 和 Cursor |
+| 2026-03-29 | 新增 lark-cli 作为替代后端 | 覆盖更广（200+ 命令，11 业务域），支持 Cursor 之外的 AI 工具 |
+| 2026-03-29 | `feishu_api()` 自动选择 CLI / curl 后端 | 用户无需改代码即可切换后端 |
+| 2026-03-29 | 文档全面中文化 | 面向中文用户的项目 |
+| 2026-03-29 | 按知识库空间组织目录结构 | 最终笔记在空间根、_meta/ 存工作区、_assets/ 存资源 |
+| 2026-03-29 | 从 feishu_api.py 拆分 feishu_blocks.py | 单文件不超 400 行 |
