@@ -1,17 +1,19 @@
 """
 Feishu block data constructors and batch block CRUD operations.
 
-Block builders are pure data constructors that produce dicts matching
-the Feishu docx block schema.  Batch operations use ``feishu_api()``
-to create / update / delete blocks on a document.
+Block builders produce dicts matching the Feishu docx block schema.
+Batch operations use ``feishu_api()`` to create / update / delete blocks.
 """
 
 from __future__ import annotations
 
+import logging
 import time
 
 from config import WIKI_BASE_URL
 from feishu_api import feishu_api
+
+log = logging.getLogger(__name__)
 
 # ============================================================
 # Element builders
@@ -143,13 +145,8 @@ def update_block_text(
     return feishu_api("PATCH", endpoint, {"update_text_elements": {"elements": elements}}, token)
 
 
-def delete_blocks(
-    doc_id: str,
-    parent_block_id: str,
-    start_index: int,
-    end_index: int,
-    token: str | None = None,
-) -> dict:
+def delete_blocks(doc_id: str, parent_block_id: str,
+                   start_index: int, end_index: int, token: str | None = None) -> dict:
     """Delete consecutive blocks [start_index, end_index) under a parent."""
     endpoint = f"/docx/v1/documents/{doc_id}/blocks/{parent_block_id}/children/batch_delete"
     return feishu_api("DELETE", endpoint, {

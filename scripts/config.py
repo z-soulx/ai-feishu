@@ -107,6 +107,7 @@ class SpacePaths:
         self.draft = self.meta / "draft"
         self.cache = self.meta / "cache"
         self.blocks = self.cache / "blocks"
+        self.manifest = self.meta / "sync_manifest.json"
 
     def ensure(self) -> None:
         for d in (self.root, self.images, self.attachments, self.draft, self.blocks):

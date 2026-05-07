@@ -1,36 +1,10 @@
 #!/usr/bin/env python3
 """
-Feishu document uploader — push organized Markdown back to Feishu.
-
-Converts a Markdown file into Feishu block structures and creates an
-online document in a wiki space or Drive folder using a combination
-of MCP tools and the ``feishu_api`` helpers (for hyperlinks).
-
-Architecture
-------------
-This module is designed to be **driven by the AI agent** because
-creating documents in Feishu requires interactive MCP calls.  The
-helpers here prepare the data structures that the agent feeds into
-the MCP tools.
+Feishu document uploader — Markdown → Feishu blocks.
 
 Key functions:
-
-- ``parse_markdown(md_text)`` — parse Markdown into a list of
-  ``FeishuBlock`` dicts ready for ``batch_create_feishu_blocks``.
-- ``split_tables(blocks)`` — identify table blocks that should
-  become Feishu spreadsheets instead of inline tables.
-- ``upload_document(...)`` — end-to-end upload (uses direct API).
-
-Usage by AI agent (typical flow)
----------------------------------
-1. Agent reads an organized .md file from ``output/``.
-2. Agent calls ``parse_markdown(text)`` to get block list.
-3. Agent calls MCP ``create_feishu_document`` to create the doc.
-4. Agent calls MCP ``batch_create_feishu_blocks`` with the blocks.
-5. For tables marked as spreadsheet-preferred, agent calls MCP
-   ``create_feishu_table`` with the parsed table data.
-6. For blocks containing hyperlinks, agent calls
-   ``feishu_api.create_blocks`` (direct API) instead.
+- ``parse_markdown(md_text)`` → ``UploadPlan`` with blocks, tables, images
+- ``upload_blocks(doc_id, plan)`` → create blocks via API (for AI agent)
 """
 
 from __future__ import annotations
@@ -48,7 +22,6 @@ from feishu_blocks import (
     bullet_block,
     ordered_block,
     divider_block,
-    empty_line,
     link_text,
     url_link_text,
 )

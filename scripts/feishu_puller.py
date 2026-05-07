@@ -254,6 +254,38 @@ def pull_wiki_space(
 
 
 # ============================================================
+# Draft promotion (used by feishu_wiki.py pull flow)
+# ============================================================
+
+def promote_draft(space_name: str, rel_path: str, title: str) -> tuple[Path | None, str]:
+    """Copy markdown from draft to space root, rewriting _assets/ paths.
+
+    Returns (dest_path, md5_hash) — hash is empty string if no file produced.
+    """
+    from feishu_converter import safe_filename
+    from sync_manifest import file_md5
+
+    sp = get_space_paths(space_name)
+    fname = safe_filename(title) + ".md"
+    src = sp.draft / rel_path / fname if rel_path else sp.draft / fname
+    if not src.exists():
+        return None, ""
+    content = src.read_text(encoding="utf-8")
+    draft_depth = len(Path("_meta/draft", rel_path).parts) if rel_path else len(Path("_meta/draft").parts)
+    final_depth = len(Path(rel_path).parts) if rel_path else 0
+    old_prefix = "../" * draft_depth + "_assets/"
+    new_prefix = "../" * final_depth + "_assets/" if final_depth > 0 else "_assets/"
+    if old_prefix != new_prefix:
+        content = content.replace(old_prefix, new_prefix)
+    dest_dir = sp.root / rel_path if rel_path else sp.root
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / fname
+    dest.write_text(content, encoding="utf-8")
+    log.info("Promoted %s → %s", src.relative_to(sp.root), dest.relative_to(sp.root))
+    return dest, file_md5(dest)
+
+
+# ============================================================
 # CLI: re-convert from cached JSON
 # ============================================================
 

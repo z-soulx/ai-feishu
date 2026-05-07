@@ -2,10 +2,10 @@
 Feishu Open API helper — supports both lark-cli and MCP token backends.
 
 Covers:
-  - Block builders (text, heading, list, divider, …) with hyperlink support
-  - Batch block creation / update
-  - Document export (create task -> poll -> download)
   - Generic ``feishu_api()`` wrapper for any endpoint
+  - Media / image download
+  - Spreadsheet reading
+  - Document export (create task -> poll -> download)
 """
 
 from __future__ import annotations
@@ -53,11 +53,22 @@ def get_user_access_token(cache_path: Path | str | None = None) -> str:
 # ============================================================
 
 def _call_via_cli(method: str, endpoint: str, payload: dict | None = None) -> dict:
-    """Call Feishu Open API via lark-cli."""
-    api_path = f"/open-apis{endpoint}"
+    """Call Feishu Open API via lark-cli.
+
+    Query parameters embedded in *endpoint* (``?key=val&…``) are
+    automatically extracted and passed via ``--params``.
+    """
+    from urllib.parse import urlparse, parse_qs
+
+    parsed = urlparse(endpoint)
+    api_path = f"/open-apis{parsed.path}"
     cmd = [LARK_CLI_CMD, "api", method, api_path, "--format", "json"]
+
+    if parsed.query:
+        params = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+        cmd += ["--params", json.dumps(params, ensure_ascii=False)]
     if payload:
-        cmd += ["--body", json.dumps(payload, ensure_ascii=False)]
+        cmd += ["--data", json.dumps(payload, ensure_ascii=False)]
 
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
     if result.returncode != 0:
@@ -106,9 +117,14 @@ def feishu_api(
 # ============================================================
 
 def _download_binary_via_cli(api_path: str, dest: Path) -> bool:
-    """Download a binary resource via lark-cli api + redirect stdout."""
-    cmd = [LARK_CLI_CMD, "api", "GET", f"/open-apis{api_path}", "--output", str(dest)]
-    r = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
+    """Download a binary resource via lark-cli api.
+
+    lark-cli requires --output to be a relative path, so we ``cwd``
+    into the parent directory and pass just the filename.
+    """
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [LARK_CLI_CMD, "api", "GET", f"/open-apis{api_path}", "--output", dest.name]
+    r = subprocess.run(cmd, capture_output=True, timeout=120, check=False, cwd=str(dest.parent))
     return r.returncode == 0 and dest.exists() and dest.stat().st_size > 0
 
 
@@ -155,26 +171,20 @@ def download_image(
     return dest
 
 
+
+
 # ============================================================
 # Spreadsheet reading
 # ============================================================
 
-def get_spreadsheet_meta(
-    spreadsheet_token: str,
-    token: str | None = None,
-) -> dict:
+def get_spreadsheet_meta(spreadsheet_token: str, token: str | None = None) -> dict:
     """Get spreadsheet metadata (sheets list, row/col counts)."""
     return feishu_api("GET", f"/sheets/v2/spreadsheets/{spreadsheet_token}/metainfo", token=token)
 
 
-def read_sheet_values(
-    spreadsheet_token: str,
-    sheet_id: str,
-    row_count: int,
-    col_count: int,
-    token: str | None = None,
-) -> list[list]:
-    """Read all cell values from a sheet.  Returns a 2D list of rows."""
+def read_sheet_values(spreadsheet_token: str, sheet_id: str,
+                      row_count: int, col_count: int, token: str | None = None) -> list[list]:
+    """Read all cell values from a sheet, return 2D list."""
     end_col = _col_letter(col_count)
     range_str = f"{sheet_id}!A1:{end_col}{row_count}"
     resp = feishu_api(
@@ -185,15 +195,8 @@ def read_sheet_values(
     return resp.get("data", {}).get("valueRange", {}).get("values", [])
 
 
-def read_spreadsheet_as_markdown(
-    sheet_token_full: str,
-    token: str | None = None,
-) -> str:
-    """Read an embedded spreadsheet and return Markdown tables.
-
-    ``sheet_token_full`` is the token from the block's ``sheet.token``
-    field, which may contain ``spreadsheetToken_sheetId``.
-    """
+def read_spreadsheet_as_markdown(sheet_token_full: str, token: str | None = None) -> str:
+    """Read an embedded spreadsheet and return Markdown tables."""
     parts = sheet_token_full.split("_", 1)
     ss_token = parts[0]
     target_sheet_id = parts[1] if len(parts) > 1 else None
@@ -285,31 +288,20 @@ def _values_to_markdown_table(values: list[list]) -> str:
 # Document export (Word / PDF)
 # ============================================================
 
-def create_export_task(
-    file_token: str,
-    file_extension: str = "docx",
-    token: str | None = None,
-) -> str:
-    """Start an async export task and return the *ticket*.
-
-    ``file_extension``: ``docx`` | ``pdf`` | ``xlsx``
-    """
+def create_export_task(file_token: str, file_extension: str = "docx",
+                       doc_type: str = "docx", token: str | None = None) -> str:
+    """Start an async export task (docx/pdf/xlsx) and return the ticket."""
     resp = feishu_api("POST", "/drive/v1/export_tasks", {
         "file_extension": file_extension,
         "token": file_token,
-        "type": "docx",
+        "type": doc_type,
     }, token)
     return resp["data"]["ticket"]
 
 
-def poll_export_task(
-    ticket: str,
-    file_token: str,
-    token: str | None = None,
-    timeout: int = 120,
-    poll_interval: int = 3,
-) -> str:
-    """Poll until the export task finishes. Returns the download URL."""
+def poll_export_task(ticket: str, file_token: str, token: str | None = None,
+                     timeout: int = 120, poll_interval: int = 3) -> str:
+    """Poll until the export task finishes, return download URL."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         resp = feishu_api(
@@ -349,17 +341,9 @@ def download_export(url: str, dest: Path | str, token: str | None = None) -> Pat
     return dest
 
 
-# ============================================================
-# Quick export helper
-# ============================================================
-
-def export_document(
-    file_token: str,
-    dest: Path | str,
-    fmt: str = "docx",
-    token: str | None = None,
-) -> Path:
-    """One-shot: create task -> poll -> download."""
+def export_document(file_token: str, dest: Path | str, fmt: str = "docx",
+                    token: str | None = None) -> Path:
+    """One-shot: create export task → poll → download."""
     ticket = create_export_task(file_token, fmt, token)
     url = poll_export_task(ticket, file_token, token)
     return download_export(url, dest, token)

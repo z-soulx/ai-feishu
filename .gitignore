@@ -1,6 +1,5 @@
-/.idea/checkstyle-idea.xml
-/.idea/misc.xml
-/.idea/vcs.xml
-/.idea/workspace.xml
+.idea/
+__pycache__/
 lark-cli-*/
-spaces/**/_meta/
+*.md.local
+.DS_Store

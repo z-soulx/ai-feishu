@@ -88,20 +88,6 @@ IMAGE_KEYWORD_HINTS: dict[str, str] = {
 # Data structures
 # ============================================================
 @dataclass
-class WikiNode:
-    """A node in the Feishu wiki tree."""
-    node_token: str
-    obj_token: str
-    obj_type: str
-    title: str
-    has_child: bool
-    parent_node_token: str
-    space_id: str
-    children: list[WikiNode] = field(default_factory=list)
-    depth: int = 0
-
-
-@dataclass
 class InspectionItem:
     """An item that needs manual review after conversion."""
     severity: str          # ERROR / WARNING / INFO
