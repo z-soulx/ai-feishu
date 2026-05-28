@@ -1,5 +1,5 @@
 # ai-feishu 快捷命令
-# 用法: make <命令> [SPACE="空间名"] [URL="wiki链接"] [PATH="子目录"] [FILE="文件路径"]
+# 用法: make <命令> URL="wiki链接" 或 make <命令> SPACE="空间名"
 #
 # 示例:
 #   make pull-space URL="https://my.feishu.cn/wiki/xxx"
@@ -8,6 +8,18 @@
 
 SCRIPTS := scripts
 PYTHON  := python
+
+# 支持过滤掉误传为 target 的 URL（用户写 make pull-full https://... 时）
+EXTRA_ARGS := $(filter https://% http://%, $(MAKECMDGOALS))
+ifneq ($(EXTRA_ARGS),)
+  URL ?= $(firstword $(EXTRA_ARGS))
+endif
+
+# 让 make 忽略 URL 被当作 target 的错误
+https://%:
+	@true
+http://%:
+	@true
 
 .PHONY: help pull pull-tree pull-space push push-file status diff auth login
 
@@ -55,7 +67,7 @@ diff: ## 生成对比报告                     SPACE=... [PATH=...]
 # ─── 认证 ───
 
 auth: ## 检查 lark-cli 登录状态
-	lark-cli auth check
+	lark-cli auth status
 
 login: ## 登录飞书（浏览器授权）
 	lark-cli auth login --recommend

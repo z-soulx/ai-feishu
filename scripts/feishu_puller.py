@@ -17,7 +17,7 @@ Designed to work **two ways**:
 
 1. **Imported by AI agent** — the agent calls helpers like
    ``pull_single_doc()`` / ``pull_wiki_space()`` after fetching
-   blocks via MCP tools or lark-cli and passing them in.
+   blocks via lark-cli and passing them in.
 
 2. **CLI with cached blocks** — re-convert previously cached JSON
    files without hitting the Feishu API::

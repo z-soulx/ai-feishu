@@ -2,8 +2,8 @@
 """
 Feishu Block-to-Markdown converter.
 
-Converts Feishu document block structures (as returned by the MCP
-``get_feishu_document_blocks`` tool) into clean Markdown text.
+Converts Feishu document block structures (as returned by the lark-cli
+``docs +fetch`` command) into clean Markdown text.
 
 This is a stateless, class-based refactor of the original
 ``feishu_wiki_exporter.py``.  Each ``FeishuConverter`` instance
@@ -434,9 +434,13 @@ class FeishuConverter:
         if bt in (18, 27):
             return self._handle_image(block, bid, doc_title, doc_path, wiki_url)
 
-        # table
+        # table (grid)
         if bt in (19, 31):
-            return self._convert_table(block, doc_title, doc_path, wiki_url)
+            td = block.get("table", {})
+            rows = td.get("property", {}).get("row_size", 0)
+            cols = td.get("property", {}).get("column_size", 0)
+            meta = f"<!-- feishu:grid rows={rows} cols={cols} -->\n"
+            return meta + self._convert_table(block, doc_title, doc_path, wiki_url)
 
         # table cell (old API) — handled inside table
         if bt == 20:
@@ -468,7 +472,7 @@ class FeishuConverter:
             kids = ""
             for child in block.get("children_blocks", []):
                 kids += "  " + self._block_to_md(child, indent + 1, doc_title, doc_path, wiki_url)
-            return f"<details>\n<summary>{text}</summary>\n\n{kids}\n</details>\n"
+            return f"<!-- feishu:toggle -->\n<details>\n<summary>{text}</summary>\n\n{kids}\n</details>\n"
 
         # grid column / embed (25)
         if bt == 25:
@@ -495,9 +499,12 @@ class FeishuConverter:
         if bt == 33:
             if "view" in block:
                 return self._render_children_flat(block, 0, doc_title, doc_path, wiki_url)
-            emoji = block.get("callout", {}).get("emoji_id", "")
+            callout = block.get("callout", {})
+            emoji = callout.get("emoji_id", "")
+            bg_color = callout.get("background_color", "")
             kids = self._render_children_flat(block, 0, doc_title, doc_path, wiki_url)
-            return f"> {emoji} {kids}\n"
+            meta = f"<!-- feishu:callout icon={emoji} color={bg_color} -->\n"
+            return f"{meta}> {emoji} {kids}\n"
 
         # link preview (37)
         if bt == 37:
@@ -509,7 +516,7 @@ class FeishuConverter:
             token = block.get("bitable", {}).get("token", "")
             self._add_item("WARNING", "bitable", f"多维表格 (token: {token})",
                            doc_title, doc_path, wiki_url, block_id=bid)
-            return f"<!-- FEISHU_BITABLE: (token: {token}) -->\n"
+            return f"<!-- feishu:bitable token={token} DO_NOT_EDIT -->\n> ⚠️ [多维表格] 此内容仅在飞书中可用\n"
 
         # whiteboard (43)
         if bt == 43:
@@ -518,7 +525,7 @@ class FeishuConverter:
             self._add_item("WARNING", "whiteboard", f"白板 (token: {token})",
                            doc_title, doc_path, wiki_url, block_id=bid)
             self._stats["total_whiteboards"] += 1
-            return f"<!-- FEISHU_WHITEBOARD: (token: {token}) -->\n"
+            return f"<!-- feishu:whiteboard token={token} DO_NOT_EDIT -->\n> ⚠️ [画板] 此内容仅在飞书中可用\n"
 
         # synced block (49)
         if bt == 49:
@@ -660,23 +667,24 @@ class FeishuConverter:
         doc_title: str, doc_path: str, wiki_url: str,
     ) -> str:
         token = block["sheet"].get("token", "")
+        meta = f"<!-- feishu:sheet token={token} -->\n"
         if not self.resolve_sheets:
             self._add_item("WARNING", "sheet", f"嵌入电子表格 (token: {token})",
                            doc_title, doc_path, wiki_url, block_id=bid)
-            return f"<!-- FEISHU_SHEET: (token: {token}) -->\n"
+            return f"{meta}<!-- 电子表格未解析 -->\n"
 
         try:
             from feishu_api import read_spreadsheet_as_markdown
             md = read_spreadsheet_as_markdown(token)
             self._add_item("INFO", "sheet", f"电子表格已解析 (token: {token})",
                            doc_title, doc_path, wiki_url, block_id=bid)
-            return md
+            return meta + md
         except Exception as exc:
             log.warning("Failed to resolve sheet %s: %s", token, exc)
             self._add_item("WARNING", "sheet",
                            f"电子表格读取失败 (token: {token}): {exc}",
                            doc_title, doc_path, wiki_url, block_id=bid)
-            return f"<!-- FEISHU_SHEET: (token: {token}) [read failed] -->\n"
+            return f"{meta}<!-- 电子表格读取失败 -->\n"
 
     # -- table conversion -------------------------------------------------
 

@@ -1,6 +1,6 @@
 # ai-feishu — 飞书笔记管理工具
 
-通过 AI 辅助，从飞书拉取、整理、推送文档。支持 **Feishu MCP** 和 **[lark-cli](https://github.com/larksuite/cli)** 双后端。
+通过 AI 辅助，从飞书拉取、整理、推送文档。使用 **[lark-cli](https://github.com/larksuite/cli)** 作为唯一后端。
 
 ## 概览
 
@@ -16,7 +16,7 @@
 
 ### 核心能力
 
-1. **拉取 (Pull)** — 将飞书文档下载为 Markdown（通过 Block API）、Word 或 PDF（通过导出 API / 浏览器）。**支持增量拉取**——仅重新获取远端有变更的文档，跳过未变化的内容。自动生成质检报告。
+1. **拉取 (Pull)** — 将飞书文档下载为 Markdown（通过 Block API）、Word 或 PDF（通过导出 API）。**支持增量拉取**——仅重新获取远端有变更的文档，跳过未变化的内容。自动生成质检报告。
 
 2. **整理 (Organize)** — 在 AI 辅助下重组、充实、清理笔记。
 
@@ -31,42 +31,20 @@
 ### 前置条件
 
 - Python 3.10+
+- Node.js 14+（用于 lark-cli）
 - AI 编程工具（[Cursor](https://cursor.sh) / [Claude Code](https://docs.anthropic.com/en/docs/claude-code) / 其他）
 
-### 方案选择
-
-本项目支持两种 API 后端，可按需选择或混合使用：
-
-| | **lark-cli（推荐）** | **Feishu MCP** |
-|---|---|---|
-| 适用工具 | 任意 AI agent（Claude Code、Cursor、终端等） | Cursor IDE（需 MCP 插件） |
-| 覆盖范围 | 200+ 命令，11 个业务域（知识库、日历、邮件、任务…） | 文档/知识库基础操作（约 15 个工具） |
-| 认证方式 | OAuth 交互登录，OS 钥匙链存储 | MCP 自动管理 token |
-| 安装复杂度 | `npm install` 一键安装 | Cursor 插件市场启用 |
-| AI 适配 | 19 个 Agent Skills，专为 AI 优化 | Cursor 原生 tool call |
-| 超链接支持 | 完整支持 | 不支持（已知限制，需走 direct API） |
-
-**推荐策略：**
-- **新用户** → 直接使用 lark-cli，3 分钟可用，覆盖最广
-- **已有 Cursor + MCP** → 保留 MCP 做交互式操作，加装 lark-cli 扩展能力
-- **Claude Code 用户** → lark-cli 天然适配，Skills 直接集成
-- **知识库（Wiki）管理** → lark-cli 的 `lark-wiki` Skill 是最佳选择
-
----
-
-### 方案 A：lark-cli（推荐）
-
-#### 安装
+### 安装 lark-cli
 
 ```bash
 # 安装 CLI
 npm install -g @larksuite/cli
 
-# 安装 AI Agent Skills（必要）
+# 安装 AI Agent Skills（可选，用于 AI agent 场景）
 npx skills add larksuite/cli -y -g
 ```
 
-#### 配置与登录
+### 配置与登录
 
 ```bash
 # 配置应用凭证（首次，交互式引导）
@@ -79,7 +57,7 @@ lark-cli auth login --recommend
 lark-cli auth status
 ```
 
-#### 使用示例
+### 使用示例
 
 ```bash
 # 知识库操作
@@ -87,8 +65,8 @@ lark-cli wiki +list-spaces              # 列出知识空间
 lark-cli wiki +list-nodes --space-id xx  # 列出节点
 
 # 文档操作
-lark-cli docs +read --document-id xx     # 读取文档
-lark-cli docs +create --title "周报" --markdown "# 进展\n- 完成 X"
+lark-cli docs +fetch --api-version v2 --doc xx  # 读取文档（原生 Markdown）
+lark-cli docs +create --api-version v2 --title "周报" --markdown "# 进展\n- 完成 X"
 
 # 日历、消息、任务等
 lark-cli calendar +agenda
@@ -99,12 +77,6 @@ lark-cli api GET /open-apis/wiki/v2/spaces
 ```
 
 > 详细用法参见 [lark-cli 官方文档](https://github.com/larksuite/cli)
-
-### 方案 B：Feishu MCP（Cursor 用户）
-
-1. 在 Cursor 插件市场启用 **Feishu MCP** 插件
-2. 使用飞书账号完成授权
-3. 通过 Cursor 中的 AI agent 调用 MCP 工具
 
 ---
 
@@ -343,27 +315,6 @@ cmd_status("知识库名", check_remote=True)
 delete_wiki_nodes(["https://my.feishu.cn/wiki/xxx"], space_name="知识库名")
 ```
 
-或由 Agent 直接调用 MCP 工具获取 blocks，再传入 `feishu_puller.pull_single_doc()`。
-
----
-
-## 后端自动选择
-
-脚本会自动检测可用的后端：
-
-- 设置 `API_BACKEND=cli` 强制使用 lark-cli
-- 设置 `API_BACKEND=mcp` 强制使用 MCP token + curl
-- 默认 `auto`：检测到 lark-cli 已安装并认证时优先使用，否则回退到 MCP
-
-```bash
-# 环境变量方式
-export API_BACKEND=cli
-export LARK_CLI_CMD=lark-cli
-
-# 或在脚本中
-python -c "from config import resolve_backend; print(resolve_backend())"
-```
-
 ---
 
 ## 脚本说明
@@ -374,8 +325,8 @@ python -c "from config import resolve_backend; print(resolve_backend())"
 | `wiki_push.py` | 推送逻辑：单文件/批量推送、引用解析、依赖排序、mention_doc 转换 |
 | `wiki_sync.py` | 同步管理：对比报告、同步状态、文档删除 |
 | `sync_manifest.py` | 增量同步清单：变更检测、反向索引、冲突识别 |
-| `config.py` | 共享路径、URL、后端选择、日志配置 |
-| `feishu_api.py` | 飞书 Open API 调用（自动选择 CLI / curl 后端）+ 电子表格读取 + 导出 |
+| `config.py` | 共享路径、URL、lark-cli 检查、日志配置 |
+| `feishu_api.py` | 飞书 Open API 调用（lark-cli 后端）+ 电子表格读取 + 导出 |
 | `feishu_blocks.py` | Block 数据构建器 + 批量 block CRUD 操作 |
 | `feishu_converter.py` | 飞书 blocks → Markdown（类实现，无全局状态） |
 | `inspection.py` | 质检报告生成器（ERROR / WARNING / INFO） |
@@ -466,25 +417,101 @@ ai-feishu/
 
 ## 转换覆盖
 
-| 飞书 Block 类型 | Markdown 输出 |
-|---|---|
-| 文本 | 纯文本 + **加粗**、*斜体*、`代码` 等 |
-| 标题 1–9 | `# … #########` |
-| 无序/有序列表 | `- …` / `1. …`（支持嵌套） |
-| 代码块 | ` ```lang … ``` ` |
-| 引用 | `> …` |
-| 待办 | `- [ ]` / `- [x]` |
-| 分割线 | `---` |
-| 表格 (type 19 & 31) | Markdown 表格 |
-| 图片 | `<!-- FEISHU_IMAGE -->` 占位符 + media_id |
-| 文件/附件 | `<!-- FEISHU_ATTACHMENT -->` 占位符 |
-| 高亮块 | `> emoji content` |
-| 折叠块 | `<details><summary>…</summary>…</details>` |
-| 多维表格 | 占位符（记录在质检报告中） |
-| 画板 | 占位符（记录在质检报告中） |
+拉取时通过 Block API 获取文档结构，Python 转换器负责将 blocks 转为 Markdown：
+
+| 飞书 Block 类型 | Markdown 输出 | 处理方式 |
+|---|---|---|
+| 文本 | 纯文本 + **加粗**、*斜体*、`代码` 等 | 原生（blocks API） |
+| 标题 1–9 | `# … #########` | 原生 |
+| 无序/有序列表 | `- …` / `1. …`（支持嵌套） | 原生 |
+| 代码块 | ` ```lang … ``` ` | 原生 |
+| 引用 | `> …` | 原生 |
+| 待办 | `- [ ]` / `- [x]` | 原生 |
+| 分割线 | `---` | 原生 |
+| 超链接 | `[text](url)` | 原生 |
+| 表格 (type 19 & 31) | Markdown 表格 | Python 转换 |
+| 内嵌电子表格 (type 30) | Markdown 表格（通过 Sheets API 读取内容） | Python 后处理 |
+| 图片 (type 18/27) | 下载到 `_assets/images/`，生成本地路径引用 | Python 后处理 |
+| 文件/附件 (type 23/28) | 下载到 `_assets/attachments/`，生成本地路径引用 | Python 后处理 |
+| 高亮块 | `> emoji content` | Python 转换 |
+| 折叠块 | `<details><summary>…</summary>…</details>` | Python 转换 |
+| 多维表格 | 占位符（记录在质检报告中） | 质检报告 WARNING |
+| 画板 | 占位符（记录在质检报告中） | 质检报告 WARNING |
+
+## 格式保真度（Round-trip Fidelity）
+
+拉取→本地编辑→推回飞书时，各格式的往返保真度：
+
+| 飞书元素 | 拉取为 | 推回为 | 保真度 |
+|---------|--------|--------|--------|
+| 文本/标题/列表/代码块/引用/分割线 | 对应 Markdown | 原格式 | ✅ 无损 |
+| 富文本表格 (grid) | `<!-- feishu:grid -->` + MD表格 | 富文本表格 | ✅ 无损 |
+| 嵌入式电子表格 (sheet) | `<!-- feishu:sheet -->` + MD表格 | 嵌入式电子表格 | ✅ 无损 |
+| 高亮块 (callout) | `<!-- feishu:callout -->` + 引用 | 高亮块 | ✅ 无损 |
+| 折叠块 (toggle) | `<!-- feishu:toggle -->` + `<details>` | 折叠块 | ✅ 无损 |
+| 图片 | 下载+本地路径 | 重新上传 | ✅ 内容无损 |
+| 待办事项 | `- [ ]` / `- [x]` | 文本 | ⚠️ 格式降级 |
+| 链接预览 | URL | 普通链接 | ⚠️ 格式降级 |
+| 多维表格 (bitable) | `<!-- feishu:bitable DO_NOT_EDIT -->` 占位 | 跳过不推送 | 🔒 保护 |
+| 画板 (whiteboard) | `<!-- feishu:whiteboard DO_NOT_EDIT -->` 占位 | 跳过不推送 | 🔒 保护 |
+| 分栏布局 | 忽略容器 | ❌ | ❌ 丢失 |
+
+### 元数据标注机制
+
+拉取时自动在 Markdown 中插入不可见的 HTML comment 记录原始飞书 block 类型：
+
+```markdown
+<!-- feishu:grid rows=12 cols=3 -->
+| 列1 | 列2 | 列3 |
+| --- | --- | --- |
+| ... | ... | ... |
+
+<!-- feishu:callout icon=💡 color=blue -->
+> 💡 这是一个高亮提示
+
+<!-- feishu:toggle -->
+<details>
+<summary>点击展开</summary>
+折叠内容...
+</details>
+
+<!-- feishu:bitable token=bascnXXX DO_NOT_EDIT -->
+> ⚠️ [多维表格] 此内容仅在飞书中可用
+```
+
+推送时自动解析这些标注，恢复原始飞书格式。没有标注的新表格按行数规则处理（≤8行→富文本表格，>8行→电子表格）。
+
+### AI Agent 编辑约束
+
+使用 AI agent 整理文档时，agent 必须遵守：
+- **不得删除** `<!-- feishu:... -->` 注释标记
+- 可以自由编辑标记下方的内容（修改表格数据、改写文本等）
+- 可以在标记块之间添加新内容
+- **不得修改** `DO_NOT_EDIT` 标记的占位块
+
+### AI 整理推荐工作流
+
+```bash
+# ① 增量拉取
+python feishu_wiki.py pull "https://my.feishu.cn/wiki/xxx" --scope space
+
+# ② 确认无冲突
+python feishu_wiki.py status "知识库名" --check-remote
+
+# ③ AI agent 整理本地 MD 文件（保留 feishu: 注释标记）
+
+# ④ 推送前再次确认远端状态
+python feishu_wiki.py status "知识库名" --check-remote
+
+# ⑤ 增量推送
+python feishu_wiki.py push --space "知识库名"
+
+# ⑥ 验证结果
+python feishu_wiki.py diff "知识库名"
+```
 
 ## 备注
 
-- **Token 类型**：`node_token` 用于 wiki URL，`obj_token` 用于 API 调用
-- **MCP 超链接限制**：MCP 会剥离 `text_element_style.link`，需通过 `feishu_api.create_blocks()` 创建超链接
-- **用户 token**：MCP 模式缓存于 `~/user_token_cache.json`（2 小时有效期），lark-cli 使用 OS 钥匙链存储
+- **Token 类型**：`node_token` 用于 wiki URL，`obj_token` 用于 API 调用（Block API 等）
+- **lark-cli token**：存储在 OS 钥匙链，由 `lark-cli auth` 管理，无需手动处理
+- **用户 token 有效期**：OAuth 登录后约 2 小时有效，过期后运行 `lark-cli auth login --recommend` 重新登录

@@ -93,6 +93,24 @@ def divider_block() -> dict:
     return {"block_type": 22, "divider": {}}
 
 
+def callout_block(elements: list[dict], emoji_id: str = "", background_color: str = "") -> dict:
+    return {
+        "block_type": 19,
+        "callout": {
+            "emoji_id": emoji_id,
+            "background_color": background_color or "grey",
+            "elements": elements,
+        },
+    }
+
+
+def toggle_block(elements: list[dict]) -> dict:
+    return {
+        "block_type": 24,
+        "toggle_list": {"elements": elements},
+    }
+
+
 def empty_line() -> dict:
     return text_block([text_run(" ")])
 

@@ -147,7 +147,7 @@ def delete_wiki_nodes(urls_or_tokens: list[str], space_name: str | None = None) 
 
     Requires ``drive:drive`` scope.
     """
-    from feishu_api import _call_via_curl, get_user_access_token
+    from feishu_api import feishu_api
     from feishu_wiki import parse_wiki_url, get_wiki_node
 
     if not _check_delete_permission():
@@ -166,8 +166,7 @@ def delete_wiki_nodes(urls_or_tokens: list[str], space_name: str | None = None) 
             title = node["title"]
             file_type = node.get("obj_type", "docx")
 
-            token = get_user_access_token()
-            resp = _call_via_curl("DELETE", f"/drive/v1/files/{obj_token}?type={file_type}", token=token)
+            resp = feishu_api("DELETE", f"/drive/v1/files/{obj_token}?type={file_type}")
             if resp.get("code") == 0:
                 log.info("已删除(移入回收站): %s (%s)", title, node_token)
                 if manifest and node_token in manifest.nodes:

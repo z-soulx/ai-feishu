@@ -11,7 +11,6 @@ import logging
 import os
 import shutil
 import subprocess
-from enum import Enum
 from pathlib import Path
 
 # ============================================================
@@ -29,24 +28,15 @@ IMAGES_DIR = DATA_DIR / "images"
 ATTACHMENTS_DIR = DATA_DIR / "attachments"
 
 # ============================================================
-# Feishu URLs & auth
+# Feishu URLs
 # ============================================================
 WIKI_BASE_URL = "https://my.feishu.cn/wiki"
 FEISHU_OPEN_API = "https://open.feishu.cn/open-apis"
-TOKEN_CACHE_PATH = Path.home() / "user_token_cache.json"
 
 # ============================================================
-# API backend
+# lark-cli backend
 # ============================================================
-
-class ApiBackend(str, Enum):
-    MCP = "mcp"
-    CLI = "cli"
-    AUTO = "auto"
-
-
 LARK_CLI_CMD = os.environ.get("LARK_CLI_CMD", "lark-cli")
-API_BACKEND = ApiBackend(os.environ.get("API_BACKEND", "auto"))
 
 _cli_available: bool | None = None
 
@@ -70,13 +60,6 @@ def is_cli_available() -> bool:
     except (FileNotFoundError, subprocess.TimeoutExpired):
         _cli_available = False
     return _cli_available
-
-
-def resolve_backend() -> ApiBackend:
-    """Resolve effective backend: auto selects CLI if available, else MCP."""
-    if API_BACKEND != ApiBackend.AUTO:
-        return API_BACKEND
-    return ApiBackend.CLI if is_cli_available() else ApiBackend.MCP
 
 
 # ============================================================

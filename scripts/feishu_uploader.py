@@ -39,6 +39,8 @@ class ParsedTable:
     headers: list[str]
     rows: list[list[str]]
     prefer_spreadsheet: bool = True
+    feishu_type: str = ""       # "grid" or "sheet" or "" (auto-detect)
+    feishu_token: str = ""      # original sheet token if type=sheet
 
 
 @dataclass
@@ -72,6 +74,10 @@ _IMAGE_RE = re.compile(r"^!\[([^\]]*)\]\(([^)]+)\)")
 _FEISHU_IMAGE_COMMENT_RE = re.compile(r"^<!-- FEISHU_IMAGE:.*media_id:\s*(\S+)\s*-->$")
 _DIVIDER_RE = re.compile(r"^-{3,}$")
 _BLOCKQUOTE_RE = re.compile(r"^>\s?(.*)")
+_FEISHU_META_RE = re.compile(r"^<!-- feishu:(\w+)\s*(.*?) -->$")
+_DETAILS_OPEN_RE = re.compile(r"^<details>")
+_DETAILS_CLOSE_RE = re.compile(r"^</details>")
+_SUMMARY_RE = re.compile(r"^<summary>(.*?)</summary>")
 
 
 def parse_markdown(md_text: str) -> UploadPlan:
@@ -83,7 +89,7 @@ def parse_markdown(md_text: str) -> UploadPlan:
     - ``tables``: list of ``ParsedTable`` objects for tables that
       should become Feishu spreadsheets.
     - ``has_links``: whether any block contains hyperlinks (requiring
-      direct API calls instead of MCP).
+      direct API calls for correct link rendering).
     """
     lines = md_text.split("\n")
     blocks: list[dict] = []
@@ -91,12 +97,32 @@ def parse_markdown(md_text: str) -> UploadPlan:
     image_refs: list[ImageUploadRef] = []
     has_links = False
     i = 0
+    pending_meta: dict | None = None  # feishu metadata for next block
 
     while i < len(lines):
         line = lines[i]
 
         # skip metadata header (> 飞书原文: …)
         if line.startswith("> ") and "飞书原文" in line:
+            i += 1
+            continue
+
+        # feishu metadata comment — store for next block
+        m = _FEISHU_META_RE.match(line.strip())
+        if m:
+            meta_type = m.group(1)
+            meta_attrs = m.group(2).strip()
+            if "DO_NOT_EDIT" in meta_attrs:
+                # skip this block and its content (next non-empty line)
+                i += 1
+                while i < len(lines) and lines[i].strip():
+                    i += 1
+                pending_meta = None
+                continue
+            attrs = {}
+            for pair in re.findall(r"(\w+)=(\S+)", meta_attrs):
+                attrs[pair[0]] = pair[1]
+            pending_meta = {"type": meta_type, **attrs}
             i += 1
             continue
 
@@ -199,11 +225,17 @@ def parse_markdown(md_text: str) -> UploadPlan:
                 i += 1
             t = _parse_md_table(table_lines)
             if t:
+                if pending_meta and pending_meta["type"] in ("grid", "sheet"):
+                    t.feishu_type = pending_meta["type"]
+                    t.feishu_token = pending_meta.get("token", "")
+                    if pending_meta["type"] == "grid":
+                        t.prefer_spreadsheet = False
+                pending_meta = None
                 tables.append(t)
                 blocks.append({"_table_index": len(tables) - 1})
             continue
 
-        # blockquote
+        # blockquote (or callout if preceded by feishu:callout meta)
         m = _BLOCKQUOTE_RE.match(line)
         if m:
             quote_parts: list[str] = []
@@ -214,7 +246,46 @@ def parse_markdown(md_text: str) -> UploadPlan:
                     i += 1
                 else:
                     break
-            blocks.append(text_block([text_run("> " + "\n> ".join(quote_parts))]))
+            if pending_meta and pending_meta["type"] == "callout":
+                emoji = pending_meta.get("icon", "")
+                color = pending_meta.get("color", "")
+                blocks.append({
+                    "blockType": "callout",
+                    "options": {
+                        "emoji_id": emoji,
+                        "background_color": color,
+                        "text": "\n".join(quote_parts),
+                    },
+                })
+                pending_meta = None
+            else:
+                blocks.append(text_block([text_run("> " + "\n> ".join(quote_parts))]))
+                pending_meta = None
+            continue
+
+        # toggle block (<details> preceded by feishu:toggle meta)
+        if pending_meta and pending_meta["type"] == "toggle" and _DETAILS_OPEN_RE.match(line.strip()):
+            i += 1
+            summary_text = ""
+            if i < len(lines):
+                sm = _SUMMARY_RE.match(lines[i].strip())
+                if sm:
+                    summary_text = sm.group(1)
+                    i += 1
+            toggle_content: list[str] = []
+            while i < len(lines) and not _DETAILS_CLOSE_RE.match(lines[i].strip()):
+                toggle_content.append(lines[i])
+                i += 1
+            if i < len(lines):
+                i += 1  # skip </details>
+            blocks.append({
+                "blockType": "toggle",
+                "options": {
+                    "summary": summary_text,
+                    "content": "\n".join(toggle_content).strip(),
+                },
+            })
+            pending_meta = None
             continue
 
         # plain text
@@ -222,6 +293,7 @@ def parse_markdown(md_text: str) -> UploadPlan:
             has_links = True
         elems = _text_to_elements(line)
         blocks.append(text_block(elems))
+        pending_meta = None
         i += 1
 
     return UploadPlan(blocks=blocks, tables=tables, images=image_refs, has_links=has_links)
@@ -285,7 +357,7 @@ def upload_blocks(
 
     Returns a dict with ``image_blocks``: a list of
     ``{"block_id": ..., "local_path": ..., "alt_text": ...}`` entries
-    for the AI agent to call ``upload_and_bind_image_to_block`` MCP.
+    for the AI agent to upload via ``lark-cli docs +media-insert``.
     """
     if parent_block_id is None:
         parent_block_id = doc_id

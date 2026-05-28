@@ -1,13 +1,8 @@
 #!/usr/bin/env python3
 """
-Feishu document downloader — Word / PDF fallback.
+Feishu document downloader — Word / PDF export.
 
-For documents that cannot be fully converted via the blocks API
-(complex layouts, embedded content, etc.) this module downloads the
-rendered Word or PDF using the Feishu export API.
-
-If the export API is unavailable the module also supports a
-browser-automation fallback path (via the Cursor browser MCP).
+Downloads documents via the Feishu export API using lark-cli.
 
 Usage
 -----
@@ -93,26 +88,6 @@ def download_batch(
         except Exception as exc:
             log.error("Failed to download %s: %s", doc["title"], exc)
     return paths
-
-
-# ============================================================
-# Browser-based fallback (documented for AI agent use)
-# ============================================================
-#
-# When the export API is not available (e.g. permission issues),
-# the AI agent can use the Cursor browser MCP to:
-#
-#   1. browser_navigate  -> https://my.feishu.cn/wiki/{node_token}
-#   2. browser_snapshot  -> find the "..." menu button
-#   3. browser_click     -> open menu
-#   4. browser_snapshot  -> find "下载为" (Download as)
-#   5. browser_click     -> hover on "下载为"
-#   6. browser_snapshot  -> find "Word" or "PDF"
-#   7. browser_click     -> trigger download
-#   8. wait for download to complete
-#
-# This flow is inherently interactive and best driven by the AI
-# agent directly through MCP tool calls rather than scripted here.
 
 
 # ============================================================

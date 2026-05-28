@@ -1,5 +1,5 @@
 """
-Feishu Open API helper — supports both lark-cli and MCP token backends.
+Feishu Open API helper — lark-cli backend.
 
 Covers:
   - Generic ``feishu_api()`` wrapper for any endpoint
@@ -15,51 +15,23 @@ import logging
 import subprocess
 import time
 from pathlib import Path
+from urllib.parse import urlparse, parse_qs
 
-from config import (
-    FEISHU_OPEN_API,
-    LARK_CLI_CMD,
-    TOKEN_CACHE_PATH,
-    ApiBackend,
-    resolve_backend,
-)
+from config import FEISHU_OPEN_API, LARK_CLI_CMD
 
 log = logging.getLogger(__name__)
-
-# ============================================================
-# Auth (MCP token path)
-# ============================================================
-
-def get_user_access_token(cache_path: Path | str | None = None) -> str:
-    """Read the user access token written by feishu-mcp."""
-    p = Path(cache_path) if cache_path else TOKEN_CACHE_PATH
-    if not p.exists():
-        raise FileNotFoundError(
-            f"Token cache not found at {p}. "
-            "Run any Feishu MCP tool call or use lark-cli auth login."
-        )
-    cache = json.loads(p.read_text())
-    key = next(iter(cache))
-    td = cache[key]["data"]
-    if time.time() > td.get("expires_at", 0):
-        raise RuntimeError(
-            "Token expired. Call any Feishu MCP tool or run: lark-cli auth login --recommend"
-        )
-    return td["access_token"]
 
 
 # ============================================================
 # Low-level API call
 # ============================================================
 
-def _call_via_cli(method: str, endpoint: str, payload: dict | None = None) -> dict:
-    """Call Feishu Open API via lark-cli.
+def feishu_api(method: str, endpoint: str, payload: dict | None = None) -> dict:
+    """Call a Feishu Open API endpoint via lark-cli.
 
     Query parameters embedded in *endpoint* (``?key=val&…``) are
     automatically extracted and passed via ``--params``.
     """
-    from urllib.parse import urlparse, parse_qs
-
     parsed = urlparse(endpoint)
     api_path = f"/open-apis{parsed.path}"
     cmd = [LARK_CLI_CMD, "api", method, api_path, "--format", "json"]
@@ -79,129 +51,53 @@ def _call_via_cli(method: str, endpoint: str, payload: dict | None = None) -> di
     return resp
 
 
-def _call_via_curl(method: str, endpoint: str, payload: dict | None = None, token: str | None = None) -> dict:
-    """Call Feishu Open API via curl + MCP token."""
-    if token is None:
-        token = get_user_access_token()
-    url = f"{FEISHU_OPEN_API}{endpoint}"
-    cmd = [
-        "curl", "-s", "-X", method, url,
-        "-H", f"Authorization: Bearer {token}",
-        "-H", "Content-Type: application/json",
-    ]
-    if payload:
-        cmd += ["-d", json.dumps(payload, ensure_ascii=False)]
-
-    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    resp = json.loads(result.stdout)
-    if resp.get("code") != 0:
-        raise RuntimeError(f"Feishu API error: {resp.get('msg', resp)}")
-    return resp
-
-
-def feishu_api(
-    method: str,
-    endpoint: str,
-    payload: dict | None = None,
-    token: str | None = None,
-) -> dict:
-    """Call a Feishu Open API endpoint, auto-selecting backend."""
-    backend = resolve_backend()
-    if backend == ApiBackend.CLI and token is None:
-        return _call_via_cli(method, endpoint, payload)
-    return _call_via_curl(method, endpoint, payload, token)
-
-
 # ============================================================
 # Media / Image download
 # ============================================================
 
-def _download_binary_via_cli(api_path: str, dest: Path) -> bool:
-    """Download a binary resource via lark-cli api.
-
-    lark-cli requires --output to be a relative path, so we ``cwd``
-    into the parent directory and pass just the filename.
-    """
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd = [LARK_CLI_CMD, "api", "GET", f"/open-apis{api_path}", "--output", dest.name]
-    r = subprocess.run(cmd, capture_output=True, timeout=120, check=False, cwd=str(dest.parent))
-    return r.returncode == 0 and dest.exists() and dest.stat().st_size > 0
-
-
-def _download_binary_via_curl(url: str, dest: Path, token: str) -> bool:
-    cmd = [
-        "curl", "-s", "-L", "-o", str(dest),
-        "-H", f"Authorization: Bearer {token}",
-        url,
-    ]
-    subprocess.run(cmd, capture_output=True, check=False)
-    return dest.exists() and dest.stat().st_size > 0
-
-
-def download_image(
-    media_id: str,
-    dest: Path | str,
-    token: str | None = None,
-) -> Path:
+def download_image(media_id: str, dest: Path | str) -> Path:
     """Download a media image from Feishu Drive and save to *dest*."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     api_path = f"/drive/v1/medias/{media_id}/download"
 
-    backend = resolve_backend()
-    if backend == ApiBackend.CLI and token is None:
-        if _download_binary_via_cli(api_path, dest):
-            log.info("Downloaded image %s -> %s (cli)", media_id, dest)
-            return dest
-        log.warning("CLI download failed for %s, falling back to curl", media_id)
-
-    if token is None:
-        token = get_user_access_token()
-
-    url = f"{FEISHU_OPEN_API}{api_path}"
-    if _download_binary_via_curl(url, dest, token):
+    cmd = [LARK_CLI_CMD, "api", "GET", f"/open-apis{api_path}", "--output", dest.name]
+    r = subprocess.run(cmd, capture_output=True, timeout=120, check=False, cwd=str(dest.parent))
+    if r.returncode == 0 and dest.exists() and dest.stat().st_size > 0:
         log.info("Downloaded image %s -> %s", media_id, dest)
-        return dest
-
-    url_alt = f"{url}?extra=%7B%22bitablePerm%22%3A1%7D"
-    if _download_binary_via_curl(url_alt, dest, token):
-        log.info("Downloaded image (alt) %s -> %s", media_id, dest)
     else:
         log.error("Failed to download image %s", media_id)
     return dest
-
-
 
 
 # ============================================================
 # Spreadsheet reading
 # ============================================================
 
-def get_spreadsheet_meta(spreadsheet_token: str, token: str | None = None) -> dict:
+def get_spreadsheet_meta(spreadsheet_token: str) -> dict:
     """Get spreadsheet metadata (sheets list, row/col counts)."""
-    return feishu_api("GET", f"/sheets/v2/spreadsheets/{spreadsheet_token}/metainfo", token=token)
+    return feishu_api("GET", f"/sheets/v2/spreadsheets/{spreadsheet_token}/metainfo")
 
 
 def read_sheet_values(spreadsheet_token: str, sheet_id: str,
-                      row_count: int, col_count: int, token: str | None = None) -> list[list]:
+                      row_count: int, col_count: int) -> list[list]:
     """Read all cell values from a sheet, return 2D list."""
     end_col = _col_letter(col_count)
     range_str = f"{sheet_id}!A1:{end_col}{row_count}"
     resp = feishu_api(
         "GET",
         f"/sheets/v2/spreadsheets/{spreadsheet_token}/values/{range_str}",
-        token=token,
     )
     return resp.get("data", {}).get("valueRange", {}).get("values", [])
 
 
-def read_spreadsheet_as_markdown(sheet_token_full: str, token: str | None = None) -> str:
+def read_spreadsheet_as_markdown(sheet_token_full: str) -> str:
     """Read an embedded spreadsheet and return Markdown tables."""
     parts = sheet_token_full.split("_", 1)
     ss_token = parts[0]
     target_sheet_id = parts[1] if len(parts) > 1 else None
 
-    meta = get_spreadsheet_meta(ss_token, token)
+    meta = get_spreadsheet_meta(ss_token)
     sheets = meta.get("data", {}).get("sheets", [])
     if not sheets:
         return f"<!-- FEISHU_SHEET: empty spreadsheet ({ss_token}) -->\n"
@@ -216,7 +112,7 @@ def read_spreadsheet_as_markdown(sheet_token_full: str, token: str | None = None
         if rows_count == 0 or cols_count == 0:
             continue
 
-        values = read_sheet_values(ss_token, sid, rows_count, cols_count, token)
+        values = read_sheet_values(ss_token, sid, rows_count, cols_count)
         if not values:
             continue
 
@@ -243,7 +139,6 @@ def _cell_to_str(cell) -> str:
     if isinstance(cell, str):
         return cell.strip()
     if isinstance(cell, list):
-        # Rich text segments
         parts: list[str] = []
         for seg in cell:
             if isinstance(seg, dict):
@@ -264,7 +159,6 @@ def _values_to_markdown_table(values: list[list]) -> str:
     if not values:
         return ""
 
-    # Find actual content bounds (skip trailing empty rows/cols)
     max_cols = max(len(row) for row in values) if values else 0
     rows: list[list[str]] = []
     for row in values:
@@ -289,17 +183,17 @@ def _values_to_markdown_table(values: list[list]) -> str:
 # ============================================================
 
 def create_export_task(file_token: str, file_extension: str = "docx",
-                       doc_type: str = "docx", token: str | None = None) -> str:
+                       doc_type: str = "docx") -> str:
     """Start an async export task (docx/pdf/xlsx) and return the ticket."""
     resp = feishu_api("POST", "/drive/v1/export_tasks", {
         "file_extension": file_extension,
         "token": file_token,
         "type": doc_type,
-    }, token)
+    })
     return resp["data"]["ticket"]
 
 
-def poll_export_task(ticket: str, file_token: str, token: str | None = None,
+def poll_export_task(ticket: str, file_token: str,
                      timeout: int = 120, poll_interval: int = 3) -> str:
     """Poll until the export task finishes, return download URL."""
     deadline = time.time() + timeout
@@ -307,7 +201,6 @@ def poll_export_task(ticket: str, file_token: str, token: str | None = None,
         resp = feishu_api(
             "GET",
             f"/drive/v1/export_tasks/{ticket}?token={file_token}",
-            token=token,
         )
         status = resp["data"]["result"].get("job_status", 0)
         if status == 0:
@@ -318,32 +211,20 @@ def poll_export_task(ticket: str, file_token: str, token: str | None = None,
     raise TimeoutError(f"Export task {ticket} did not finish within {timeout}s")
 
 
-def download_export(url: str, dest: Path | str, token: str | None = None) -> Path:
+def download_export(url: str, dest: Path | str) -> Path:
     """Download an exported file from the URL returned by ``poll_export_task``."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if token is None and resolve_backend() == ApiBackend.CLI:
-        cmd = [LARK_CLI_CMD, "api", "GET", url, "--output", str(dest)]
-        r = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
-        if r.returncode == 0 and dest.exists():
-            log.info("Downloaded export to %s (cli)", dest)
-            return dest
-        log.warning("CLI download failed, falling back to curl")
-    if token is None:
-        token = get_user_access_token()
-    cmd = [
-        "curl", "-s", "-L", "-o", str(dest),
-        "-H", f"Authorization: Bearer {token}",
-        url,
-    ]
-    subprocess.run(cmd, check=True)
-    log.info("Downloaded export to %s", dest)
-    return dest
+    cmd = [LARK_CLI_CMD, "api", "GET", url, "--output", dest.name]
+    r = subprocess.run(cmd, capture_output=True, timeout=120, check=False, cwd=str(dest.parent))
+    if r.returncode == 0 and dest.exists():
+        log.info("Downloaded export to %s", dest)
+        return dest
+    raise RuntimeError(f"Failed to download export to {dest}: {r.stderr.strip()}")
 
 
-def export_document(file_token: str, dest: Path | str, fmt: str = "docx",
-                    token: str | None = None) -> Path:
+def export_document(file_token: str, dest: Path | str, fmt: str = "docx") -> Path:
     """One-shot: create export task → poll → download."""
-    ticket = create_export_task(file_token, fmt, token)
-    url = poll_export_task(ticket, file_token, token)
-    return download_export(url, dest, token)
+    ticket = create_export_task(file_token, fmt)
+    url = poll_export_task(ticket, file_token)
+    return download_export(url, dest)
