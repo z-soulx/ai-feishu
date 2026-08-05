@@ -3,3 +3,4 @@ __pycache__/
 lark-cli-*/
 *.md.local
 .DS_Store
+/spaces/
